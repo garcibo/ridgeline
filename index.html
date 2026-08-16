@@ -1,0 +1,1832 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ridgeline — merge, animate and print your GPX routes</title>
+<meta name="description" content="Free browser tools for GPX files: merge several tracks into one file, animate a route as video, and export route posters or transparent PNG and SVG artwork. Nothing is uploaded.">
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+  :root{
+    --ink:#161d24; --muted:#68747f; --line:#e2e8ee; --bg:#eef1f4;
+    --panel:#ffffff; --brand:#0f6fd1; --brand-dark:#0a56a5; --soft:#f6f8fa;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--ink);height:100vh;display:flex;flex-direction:column;overflow:hidden}
+  body.exporting{overflow:hidden}
+
+  /* ---------- top bar ---------- */
+  .topbar{background:var(--panel);border-bottom:1px solid var(--line);display:flex;align-items:stretch;gap:0;flex-shrink:0;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+  .brand{display:flex;align-items:center;gap:10px;padding:0 22px;font-weight:700;font-size:17px;letter-spacing:-.01em;border-right:1px solid var(--line)}
+  .brand svg{flex-shrink:0}
+  .brand small{display:block;font-weight:400;font-size:10.5px;color:var(--muted);letter-spacing:.02em}
+  .tabs{display:flex;flex:1;overflow-x:auto}
+  .tab{padding:16px 22px;font-size:13.5px;font-weight:600;color:var(--muted);background:none;border:none;border-bottom:3px solid transparent;cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:8px;transition:.15s}
+  .tab:hover{color:var(--ink);background:var(--soft)}
+  .tab.active{color:var(--brand);border-bottom-color:var(--brand)}
+  .tab .num{width:19px;height:19px;border-radius:50%;background:var(--line);color:var(--muted);font-size:11px;display:grid;place-items:center;font-weight:700}
+  .tab.active .num{background:var(--brand);color:#fff}
+
+  /* ---------- layout ---------- */
+  .workspace{flex:1;display:grid;grid-template-columns:352px 1fr;gap:14px;padding:14px;min-height:0}
+  .sidebar{background:var(--panel);border-radius:10px;box-shadow:0 1px 4px rgba(0,0,0,.10);overflow-y:auto;padding:16px}
+  .stage{position:relative;min-height:0}
+  .map-wrap{position:relative;width:100%;height:100%;transform-origin:top left}
+  #map{width:100%;height:100%;border-radius:10px;box-shadow:0 1px 4px rgba(0,0,0,.10)}
+  #hud{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:4;border-radius:10px}
+  body.exporting .map-wrap{position:fixed;top:0;left:0;z-index:9998}
+  body.exporting #map{border-radius:0}
+
+  /* ---------- upload ---------- */
+  .upload-zone{border:2px dashed #c6cfd8;border-radius:9px;padding:20px 14px;text-align:center;cursor:pointer;transition:.15s;margin-bottom:12px}
+  .upload-zone:hover,.upload-zone.dragover{border-color:var(--brand);background:#f0f7ff}
+  .upload-zone p{font-size:12.5px;color:var(--muted);margin-bottom:9px}
+  input[type=file]{display:none}
+  .upload-btn{background:var(--brand);color:#fff;padding:8px 17px;border-radius:5px;font-size:13px;border:none;cursor:pointer;font-weight:600}
+  .upload-btn:hover{background:var(--brand-dark)}
+
+  /* ---------- file list ---------- */
+  .file-item{background:var(--soft);border:1px solid var(--line);border-left:4px solid var(--brand);border-radius:6px;padding:9px 10px;margin-bottom:7px}
+  .file-header{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px}
+  .file-name{font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .file-meta{font-size:11px;color:var(--muted)}
+  .file-actions{display:flex;gap:3px;flex-shrink:0}
+  .mini-btn{background:#e5eaf0;border:none;border-radius:4px;width:23px;height:23px;font-size:12px;cursor:pointer;line-height:1;color:var(--ink)}
+  .mini-btn:hover{background:#cfd8e1}
+  .mini-btn.danger:hover{background:#e03131;color:#fff}
+  .mini-btn:disabled{opacity:.3;cursor:not-allowed}
+  .desc-input{width:100%;padding:6px 8px;font-size:11.5px;border:1px solid var(--line);border-radius:4px;font-family:inherit;resize:vertical;min-height:30px;margin-top:6px}
+  .desc-input:focus{outline:none;border-color:var(--brand)}
+
+  /* ---------- generic controls ---------- */
+  .block{margin-bottom:16px}
+  .block-title{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:9px;padding-bottom:5px;border-bottom:1px solid var(--line)}
+  .field{margin-bottom:11px}
+  .field label{display:block;font-size:11px;font-weight:600;color:#55606b;margin-bottom:4px}
+  select,input[type=text],textarea{width:100%;padding:7px 8px;font-size:12px;border:1px solid var(--line);border-radius:5px;background:#fff;font-family:inherit;color:var(--ink)}
+  select:focus,input[type=text]:focus,textarea:focus{outline:none;border-color:var(--brand)}
+  textarea{resize:vertical;min-height:58px;line-height:1.45}
+  .hint{font-size:11px;color:#8a949e;margin-top:4px;line-height:1.45}
+  input[type=range]{width:100%;height:5px;border-radius:3px;background:var(--line);outline:none;-webkit-appearance:none}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:var(--brand);cursor:pointer}
+  input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:var(--brand);cursor:pointer;border:none}
+  .range-val{text-align:center;font-size:11.5px;color:var(--brand);font-weight:600;margin-top:3px}
+  .checkbox-row{display:flex;align-items:center;gap:7px;font-size:12px;margin-bottom:8px}
+  .checkbox-row label{margin:0;font-weight:400;font-size:12px;color:var(--ink)}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  button{padding:10px 12px;border:none;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;transition:.15s}
+  .btn-primary{background:var(--brand);color:#fff;width:100%}
+  .btn-primary:hover{background:var(--brand-dark)}
+  .btn-secondary{background:#e5eaf0;color:var(--ink);width:100%}
+  .btn-secondary:hover{background:#cfd8e1}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .btn-row{display:flex;gap:8px;margin-bottom:8px}
+  .btn-row button{flex:1;width:auto}
+  .mb8{margin-bottom:8px}
+  .status{font-size:12px;padding:9px 10px;border-radius:6px;margin-top:10px;background:#eef1f4;color:#55606b;line-height:1.45}
+  .status.success{background:#dff3e4;color:#186b32}
+  .status.error{background:#fde5e5;color:#a32020}
+  .empty-hint{font-size:12px;color:#8a949e;text-align:center;padding:10px 0;line-height:1.5}
+
+  /* ---------- stats ---------- */
+  .stats{background:var(--soft);border-radius:7px;padding:11px;margin-bottom:14px;font-size:12.5px}
+  .stat-row{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #e9edf1}
+  .stat-row:last-child{border-bottom:none}
+  .stat-label{color:var(--muted)}
+  .stat-value{color:var(--brand);font-weight:600}
+
+  /* ---------- panels ---------- */
+  .panel{display:none}
+  .panel.active{display:block}
+
+  /* ---------- recording badge ---------- */
+  .rec-badge{position:fixed;top:14px;right:14px;z-index:10000;background:#c92a2a;color:#fff;font-size:13px;font-weight:600;padding:8px 15px;border-radius:20px;display:none;align-items:center;gap:8px}
+  .rec-badge.on{display:flex}
+  .rec-dot{width:9px;height:9px;border-radius:50%;background:#fff;animation:blink 1s infinite}
+  @keyframes blink{50%{opacity:.25}}
+
+  /* ---------- preview modal ---------- */
+  .modal{position:fixed;inset:0;background:rgba(12,16,20,.78);z-index:10001;display:none;justify-content:center;align-items:center;padding:24px}
+  .modal.on{display:flex}
+  .modal-card{background:var(--panel);border-radius:12px;padding:16px;max-width:min(92vw,900px);max-height:92vh;display:flex;flex-direction:column;gap:12px}
+  .modal-card img{max-width:100%;max-height:72vh;object-fit:contain;border-radius:6px;background:
+    linear-gradient(45deg,#e8ecf0 25%,transparent 25%,transparent 75%,#e8ecf0 75%),
+    linear-gradient(45deg,#e8ecf0 25%,transparent 25%,transparent 75%,#e8ecf0 75%);
+    background-size:20px 20px;background-position:0 0,10px 10px}
+  .modal-actions{display:flex;gap:8px}
+  .modal-actions button{flex:1}
+
+  @media(max-width:900px){
+    body{overflow:auto;height:auto}
+    .workspace{grid-template-columns:1fr;height:auto}
+    .stage{height:56vh;min-height:330px}
+    .brand small{display:none}
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="brand">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M2 18l5.5-8 3.5 4.5L15 8l7 10H2z" fill="#0f6fd1"/>
+      <path d="M2 18l5.5-8 3.5 4.5" stroke="#161d24" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <circle cx="18.5" cy="5.5" r="2.2" fill="#e8590c"/>
+    </svg>
+    <span>Ridgeline<small>GPX toolkit</small></span>
+  </div>
+  <div class="tabs" id="tabs">
+    <button class="tab active" data-tab="merge"><span class="num">1</span>Merge GPX</button>
+    <button class="tab" data-tab="animate"><span class="num">2</span>Animate</button>
+    <button class="tab" data-tab="image"><span class="num">3</span>Transparent image</button>
+    <button class="tab" data-tab="poster"><span class="num">4</span>Poster</button>
+  </div>
+</div>
+
+<div class="workspace">
+  <div class="sidebar">
+
+    <!-- shared: upload + files -->
+    <div class="upload-zone" id="uploadZone">
+      <p>Drop GPX files here (up to 10)</p>
+      <button class="upload-btn" type="button">Choose files</button>
+      <input type="file" id="gpxInput" accept=".gpx,application/gpx+xml,text/xml" multiple>
+    </div>
+    <div id="filesList"></div>
+
+    <div class="stats" id="stats" style="display:none">
+      <div class="stat-row"><span class="stat-label">Distance</span><span class="stat-value" id="statDistance">—</span></div>
+      <div class="stat-row"><span class="stat-label">Elevation gain</span><span class="stat-value" id="statElevation">—</span></div>
+      <div class="stat-row"><span class="stat-label">Recorded time</span><span class="stat-value" id="statDuration">—</span></div>
+      <div class="stat-row"><span class="stat-label">Track points</span><span class="stat-value" id="statPoints">—</span></div>
+    </div>
+
+    <div class="btn-row">
+      <button class="btn-secondary" id="fitBtn">⤢ Fit route</button>
+      <button class="btn-secondary" id="clearBtn">Clear all</button>
+    </div>
+
+    <!-- ============ 1. MERGE ============ -->
+    <div class="panel active" id="panel-merge">
+      <div class="block">
+        <div class="block-title">Merged file</div>
+        <div class="field">
+          <label for="mergeName">Track name</label>
+          <input type="text" id="mergeName" placeholder="e.g. GR11 — Stages 1–4">
+        </div>
+        <div class="field">
+          <label for="mergeStructure">Structure</label>
+          <select id="mergeStructure">
+            <option value="segments" selected>One track, one segment per file</option>
+            <option value="single">One track, one continuous segment</option>
+            <option value="tracks">Separate track per file</option>
+          </select>
+          <div class="hint">Segments keep the stages distinguishable while still being a single track. Continuous merges everything into one unbroken line.</div>
+        </div>
+        <div class="field">
+          <label for="mergeTime">Timestamps</label>
+          <select id="mergeTime">
+            <option value="keep" selected>Keep original times</option>
+            <option value="sequential">Rebase so stages run back to back</option>
+            <option value="strip">Remove all timestamps</option>
+          </select>
+        </div>
+        <div class="checkbox-row">
+          <input type="checkbox" id="mergeEle" checked>
+          <label for="mergeEle">Keep elevation data</label>
+        </div>
+      </div>
+      <button class="btn-primary mb8" id="mergeBtn">⬇ Download merged GPX</button>
+      <div class="empty-hint" id="mergeHint">Load two or more files to merge.</div>
+    </div>
+
+    <!-- ============ 2. ANIMATE ============ -->
+    <div class="panel" id="panel-animate">
+      <div class="block">
+        <div class="block-title">Playback</div>
+        <div class="field">
+          <label for="speedSlider">Animation length</label>
+          <input type="range" id="speedSlider" min="0.25" max="4" step="0.25" value="1">
+          <div class="range-val" id="speedDisplay">≈20s</div>
+        </div>
+        <div class="field">
+          <label for="captionSlider">Caption hold</label>
+          <input type="range" id="captionSlider" min="0.5" max="6" step="0.5" value="1.5">
+          <div class="range-val" id="captionDisplay">1.5s</div>
+        </div>
+        <div class="checkbox-row"><input type="checkbox" id="followCam" checked><label for="followCam">Camera follows the marker</label></div>
+      </div>
+
+      <div class="block">
+        <div class="block-title">Overlay</div>
+        <div class="checkbox-row"><input type="checkbox" id="showStatsHud" checked><label for="showStatsHud">Live stats</label></div>
+        <div class="checkbox-row"><input type="checkbox" id="showElevStrip" checked><label for="showElevStrip">Elevation profile strip</label></div>
+        <div class="field">
+          <label for="hudFreeText">Free text (always on screen)</label>
+          <textarea id="hudFreeText" placeholder="e.g. GR11 · Pyrenees traverse&#10;August 2026"></textarea>
+        </div>
+        <div class="field">
+          <label for="hudTextPos">Free text position</label>
+          <select id="hudTextPos">
+            <option value="tr" selected>Top right</option>
+            <option value="tl">Top left (under stats)</option>
+            <option value="bl">Bottom left</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="block">
+        <div class="block-title">Video export</div>
+        <div class="field">
+          <label for="resSelect">Resolution</label>
+          <select id="resSelect">
+            <option value="screen">Current map size</option>
+            <option value="1920x1080" selected>1920 × 1080 — landscape</option>
+            <option value="1080x1920">1080 × 1920 — vertical 9:16</option>
+            <option value="1080x1080">1080 × 1080 — square</option>
+            <option value="1280x720">1280 × 720 — light</option>
+            <option value="2560x1440">2560 × 1440 — 1440p</option>
+            <option value="3840x2160">3840 × 2160 — 4K (heavy)</option>
+          </select>
+        </div>
+        <div class="row2">
+          <div class="field">
+            <label for="fpsSelect">Frame rate</label>
+            <select id="fpsSelect"><option value="30" selected>30 fps</option><option value="60">60 fps</option></select>
+          </div>
+          <div class="field">
+            <label for="bitrateSelect">Quality</label>
+            <select id="bitrateSelect"><option value="4">Standard</option><option value="8" selected>High</option><option value="16">Maximum</option></select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="holdSelect">Hold final frame</label>
+          <select id="holdSelect"><option value="0">No hold</option><option value="2000" selected>2 seconds</option><option value="4000">4 seconds</option></select>
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <button class="btn-primary" id="playBtn">▶ Play</button>
+        <button class="btn-secondary" id="resetBtn">↻ Reset</button>
+      </div>
+      <button class="btn-primary" id="exportBtn">⬇ Export animation (WebM)</button>
+      <div class="empty-hint" id="animateHint">Load a GPX file to animate.</div>
+    </div>
+
+    <!-- ============ 3. TRANSPARENT IMAGE ============ -->
+    <div class="panel" id="panel-image">
+      <div class="block">
+        <div class="block-title">Artwork</div>
+        <div class="field">
+          <label for="imgFormat">Format</label>
+          <select id="imgFormat">
+            <option value="png" selected>PNG — transparent bitmap</option>
+            <option value="svg">SVG — vector, any size</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="imgSize">Size</label>
+          <select id="imgSize">
+            <option value="1200">1200 px — web</option>
+            <option value="2000" selected>2000 px — large</option>
+            <option value="4000">4000 px — print</option>
+          </select>
+          <div class="hint">Longest side. SVG is vector, so this only sets its nominal size.</div>
+        </div>
+        <div class="field">
+          <label for="imgBg">Background</label>
+          <select id="imgBg">
+            <option value="transparent" selected>Transparent</option>
+            <option value="#ffffff">White</option>
+            <option value="#11161c">Dark</option>
+            <option value="#f5f0e6">Cream</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="imgStroke">Line weight</label>
+          <select id="imgStroke">
+            <option value="0.6">Fine</option>
+            <option value="1" selected>Regular</option>
+            <option value="1.7">Bold</option>
+          </select>
+        </div>
+        <div class="checkbox-row"><input type="checkbox" id="imgEndpoints" checked><label for="imgEndpoints">Start / finish dots</label></div>
+        <div class="checkbox-row"><input type="checkbox" id="imgMono"><label for="imgMono">Single colour (ignore per-file colours)</label></div>
+      </div>
+
+      <div class="block">
+        <div class="block-title">Text</div>
+        <div class="checkbox-row"><input type="checkbox" id="imgShowStats" checked><label for="imgShowStats">Distance and climb</label></div>
+        <div class="field">
+          <label for="imgTitle">Title (optional)</label>
+          <input type="text" id="imgTitle" placeholder="Leave blank for none">
+        </div>
+        <div class="field">
+          <label for="imgFreeText">Free text (optional)</label>
+          <textarea id="imgFreeText" placeholder="Any lines you like — dates, names, a quote"></textarea>
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <button class="btn-secondary" id="imgPreviewBtn">Preview</button>
+        <button class="btn-primary" id="imgExportBtn">⬇ Download</button>
+      </div>
+      <div class="empty-hint" id="imageHint">Load a GPX file to export artwork.</div>
+    </div>
+
+    <!-- ============ 4. POSTER ============ -->
+    <div class="panel" id="panel-poster">
+      <div class="block">
+        <div class="block-title">Layout</div>
+        <div class="field">
+          <label for="posterOrient">Shape</label>
+          <select id="posterOrient">
+            <option value="portrait" selected>Portrait 2:3 — print</option>
+            <option value="square">Square 1:1</option>
+            <option value="landscape">Landscape 3:2</option>
+            <option value="story">Vertical 9:16 — stories</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="posterSize">Size</label>
+          <select id="posterSize">
+            <option value="1600">1600 px — screen</option>
+            <option value="2400" selected>2400 px — large</option>
+            <option value="3600">3600 px — print</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="posterTheme">Theme</label>
+          <select id="posterTheme">
+            <option value="light" selected>Light</option>
+            <option value="cream">Cream</option>
+            <option value="dark">Dark</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="block">
+        <div class="block-title">Map</div>
+        <div class="checkbox-row"><input type="checkbox" id="posterMap" checked><label for="posterMap">Include map background</label></div>
+        <div class="field">
+          <label for="posterStyle">Map style</label>
+          <select id="posterStyle">
+            <option value="positron" selected>Positron — pale</option>
+            <option value="bright">Bright — full colour</option>
+            <option value="liberty">Liberty — classic OSM</option>
+          </select>
+          <div class="hint">Switching style reloads the map, which takes a moment.</div>
+        </div>
+        <div class="field">
+          <label for="posterMapFade">Map intensity</label>
+          <input type="range" id="posterMapFade" min="0.15" max="1" step="0.05" value="0.75">
+          <div class="range-val" id="posterMapFadeVal">75%</div>
+        </div>
+      </div>
+
+      <div class="block">
+        <div class="block-title">Text</div>
+        <div class="field">
+          <label for="posterTitle">Title</label>
+          <input type="text" id="posterTitle" placeholder="e.g. GR11">
+        </div>
+        <div class="field">
+          <label for="posterSubtitle">Subtitle</label>
+          <input type="text" id="posterSubtitle" placeholder="e.g. Pyrenees · August 2026">
+        </div>
+        <div class="field">
+          <label for="posterFreeText">Free text (optional)</label>
+          <textarea id="posterFreeText" placeholder="Anything else — a note, coordinates, names"></textarea>
+        </div>
+        <div class="checkbox-row"><input type="checkbox" id="posterStats" checked><label for="posterStats">Stats row</label></div>
+      </div>
+
+      <div class="btn-row">
+        <button class="btn-secondary" id="posterPreviewBtn">Preview</button>
+        <button class="btn-primary" id="posterExportBtn">⬇ Download poster</button>
+      </div>
+      <div class="empty-hint" id="posterHint">Load a GPX file to build a poster.</div>
+    </div>
+
+    <div class="status" id="status" style="display:none"></div>
+  </div>
+
+  <div class="stage">
+    <div class="map-wrap" id="mapWrap">
+      <div id="map"></div>
+      <canvas id="hud"></canvas>
+    </div>
+  </div>
+</div>
+
+<div class="rec-badge" id="recBadge"><span class="rec-dot"></span><span id="recText">Recording</span></div>
+
+<div class="modal" id="modal">
+  <div class="modal-card">
+    <img id="modalImg" alt="Preview">
+    <div class="modal-actions">
+      <button class="btn-secondary" id="modalClose">Close</button>
+      <button class="btn-primary" id="modalDownload">⬇ Download</button>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+/* =============================================================
+   Constants
+============================================================= */
+const APP_NAME      = 'Ridgeline';
+const MAX_FILES     = 10;
+const BASE_DURATION = 20000;
+const PALETTE = ['#0f6fd1','#e8590c','#2f9e44','#c2255c','#7048e8',
+                 '#0c8599','#f08c00','#5c940d','#a61e4d','#495057'];
+const MONO = '#161d24';
+const STYLES = {
+  positron:'https://tiles.openfreemap.org/styles/positron',
+  bright:  'https://tiles.openfreemap.org/styles/bright',
+  liberty: 'https://tiles.openfreemap.org/styles/liberty'
+};
+const THEMES = {
+  light: { bg:'#ffffff', ink:'#161d24', sub:'#68747f', rule:'#d7dee5' },
+  cream: { bg:'#f5f0e6', ink:'#2a2318', sub:'#7a6f5c', rule:'#ddd2bd' },
+  dark:  { bg:'#11161c', ink:'#f2f4f6', sub:'#95a1ad', rule:'#2c353f' }
+};
+const SETTINGS_KEY = 'ridgeline.settings.v1';
+// Any single hop longer than this is treated as corrupt GPS data, not travel.
+const MAX_HOP_KM = 100;
+
+/* =============================================================
+   State
+============================================================= */
+let files = [], allPoints = [], segments = [];
+let cumDist = [], cumGain = [];
+let eleMin = 0, eleMax = 1, hasEle = false, firstTime = null;
+let styleReady = false, playing = false, busy = false;
+let cursor = 0, rafId = null, lastFrame = 0;
+let pauseUntil = 0, activeCaption = null, firedCaptions = new Set();
+let activeTab = 'merge';
+let pendingBlob = null, pendingName = 'ridgeline.png';
+
+/* =============================================================
+   DOM
+============================================================= */
+const $ = id => document.getElementById(id);
+const uploadZone=$('uploadZone'), gpxInput=$('gpxInput'), filesList=$('filesList');
+const stats=$('stats'), statusEl=$('status');
+const fitBtn=$('fitBtn'), clearBtn=$('clearBtn');
+const mapWrap=$('mapWrap'), hud=$('hud'), recBadge=$('recBadge'), recText=$('recText');
+const modal=$('modal'), modalImg=$('modalImg'), modalClose=$('modalClose'), modalDownload=$('modalDownload');
+// merge
+const mergeName=$('mergeName'), mergeStructure=$('mergeStructure'), mergeTime=$('mergeTime'),
+      mergeEle=$('mergeEle'), mergeBtn=$('mergeBtn'), mergeHint=$('mergeHint');
+// animate
+const speedSlider=$('speedSlider'), speedDisplay=$('speedDisplay'),
+      captionSlider=$('captionSlider'), captionDisplay=$('captionDisplay'),
+      followCam=$('followCam'), showStatsHud=$('showStatsHud'), showElevStrip=$('showElevStrip'),
+      hudFreeText=$('hudFreeText'), hudTextPos=$('hudTextPos'),
+      resSelect=$('resSelect'), fpsSelect=$('fpsSelect'), bitrateSelect=$('bitrateSelect'),
+      holdSelect=$('holdSelect'), playBtn=$('playBtn'), resetBtn=$('resetBtn'),
+      exportBtn=$('exportBtn'), animateHint=$('animateHint');
+// image
+const imgFormat=$('imgFormat'), imgSize=$('imgSize'), imgBg=$('imgBg'), imgStroke=$('imgStroke'),
+      imgEndpoints=$('imgEndpoints'), imgMono=$('imgMono'), imgShowStats=$('imgShowStats'),
+      imgTitle=$('imgTitle'), imgFreeText=$('imgFreeText'),
+      imgPreviewBtn=$('imgPreviewBtn'), imgExportBtn=$('imgExportBtn'), imageHint=$('imageHint');
+// poster
+const posterOrient=$('posterOrient'), posterSize=$('posterSize'), posterTheme=$('posterTheme'),
+      posterMap=$('posterMap'), posterStyle=$('posterStyle'), posterMapFade=$('posterMapFade'),
+      posterMapFadeVal=$('posterMapFadeVal'), posterTitle=$('posterTitle'),
+      posterSubtitle=$('posterSubtitle'), posterFreeText=$('posterFreeText'),
+      posterStats=$('posterStats'), posterPreviewBtn=$('posterPreviewBtn'),
+      posterExportBtn=$('posterExportBtn'), posterHint=$('posterHint');
+
+/* =============================================================
+   Map
+============================================================= */
+const initialStyleUrl = STYLES[posterStyle.value] || STYLES.positron;
+const map = new maplibregl.Map({
+  container:'map',
+  style: initialStyleUrl,
+  center:[-1.0, 42.7],
+  zoom: 5,
+  preserveDrawingBuffer: true,      // required for canvas capture
+  attributionControl:{ compact:true }
+});
+map.addControl(new maplibregl.NavigationControl({ showCompass:false }), 'top-right');
+
+map.on('style.load', () => {
+  styleReady = true;
+  installLayers();
+  if (files.length){ pushRouteData(); drawProgress(); }
+});
+map.on('error', e => console.warn('Map error:', e && e.error));
+
+// FIX: assigning canvas.width wipes the canvas, so the HUD must be
+// repainted after any resize — previously it was silently erased.
+map.on('resize', () => { syncHudSize(); paintLiveHud(); });
+window.addEventListener('resize', () => { syncHudSize(); paintLiveHud(); });
+
+function emptyFC(){ return { type:'FeatureCollection', features:[] }; }
+
+function installLayers(){
+  if (!map.getSource('tracks'))   map.addSource('tracks',   { type:'geojson', data:emptyFC() });
+  if (!map.getSource('progress')) map.addSource('progress', { type:'geojson', data:emptyFC() });
+  if (!map.getSource('marker'))   map.addSource('marker',   { type:'geojson', data:emptyFC() });
+
+  // Casing under the route so it reads against busy basemaps.
+  if (!map.getLayer('tracks-casing')) map.addLayer({ id:'tracks-casing', type:'line', source:'tracks',
+    layout:{'line-cap':'round','line-join':'round'},
+    paint:{'line-color':'#ffffff','line-width':7,'line-opacity':0.85} });
+
+  // FIX: was 0.32 opacity at 3.5px — effectively invisible over terrain.
+  if (!map.getLayer('tracks-line')) map.addLayer({ id:'tracks-line', type:'line', source:'tracks',
+    layout:{'line-cap':'round','line-join':'round'},
+    paint:{'line-color':['get','color'],'line-width':4,'line-opacity':0.75} });
+
+  if (!map.getLayer('progress-line')) map.addLayer({ id:'progress-line', type:'line', source:'progress',
+    layout:{'line-cap':'round','line-join':'round'},
+    paint:{'line-color':['get','color'],'line-width':5.5} });
+
+  // Marker as map layers, not DOM — DOM markers never appear in exports.
+  if (!map.getLayer('marker-halo')) map.addLayer({ id:'marker-halo', type:'circle', source:'marker',
+    paint:{'circle-radius':14,'circle-color':'#ff6b35','circle-opacity':0.25} });
+  if (!map.getLayer('marker-dot')) map.addLayer({ id:'marker-dot', type:'circle', source:'marker',
+    paint:{'circle-radius':7,'circle-color':'#ff6b35','circle-stroke-width':2.5,'circle-stroke-color':'#fff'} });
+}
+
+function setMarkerVisible(on){
+  if (!styleReady) return;
+  ['marker-halo','marker-dot'].forEach(id => {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+  });
+}
+
+/* =============================================================
+   GPX parsing
+============================================================= */
+function nodePoints(nodes){
+  const out = [];
+  for (const n of nodes){
+    const lat = parseFloat(n.getAttribute('lat'));
+    const lng = parseFloat(n.getAttribute('lon'));
+    if (!isFinite(lat) || !isFinite(lng)) continue;
+    if (Math.abs(lat) > 90 || Math.abs(lng) > 180) continue;
+    if (lat === 0 && lng === 0) continue;              // null island = bad fix
+    const eleEl  = n.getElementsByTagNameNS('*','ele')[0];
+    const timeEl = n.getElementsByTagNameNS('*','time')[0];
+    const ele  = eleEl  ? parseFloat(eleEl.textContent)  : null;
+    const time = timeEl ? Date.parse(timeEl.textContent) : null;
+    out.push({ lng, lat, ele: isFinite(ele) ? ele : null, time: isFinite(time) ? time : null });
+  }
+  return out;
+}
+
+// Drop single points that "teleport" — one bad fix otherwise blows the
+// map bounds out to a whole country.
+function dropOutliers(points){
+  if (points.length < 3) return { points, removed: 0 };
+  const kept = [points[0]];
+  let removed = 0;
+  for (let i = 1; i < points.length; i++){
+    const hop = haversine(kept[kept.length-1], points[i]);
+    if (hop > MAX_HOP_KM){
+      const next = points[i+1];
+      // keep it only if the following point agrees it is real
+      if (next && haversine(points[i], next) < MAX_HOP_KM/2){ kept.push(points[i]); continue; }
+      removed++;
+      continue;
+    }
+    kept.push(points[i]);
+  }
+  return { points: kept, removed };
+}
+
+function parseGPX(text){
+  const clean = text.replace(/^\uFEFF/,'').trim();
+  const doc = new DOMParser().parseFromString(clean, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error('not valid XML');
+  const root = doc.documentElement;
+  if (!root || root.localName.toLowerCase() !== 'gpx') throw new Error('not a GPX file');
+
+  let points = [];
+  for (const seg of root.getElementsByTagNameNS('*','trkseg'))
+    points = points.concat(nodePoints(seg.getElementsByTagNameNS('*','trkpt')));
+  if (!points.length) points = nodePoints(root.getElementsByTagNameNS('*','trkpt'));
+  if (!points.length) points = nodePoints(root.getElementsByTagNameNS('*','rtept'));
+  if (!points.length) points = nodePoints(root.getElementsByTagNameNS('*','wpt'));
+  if (points.length < 2) throw new Error('fewer than 2 usable points');
+
+  const cleaned = dropOutliers(points);
+  if (cleaned.points.length < 2) throw new Error('no coherent track after filtering');
+
+  const nameEl = root.getElementsByTagNameNS('*','name')[0];
+  return { points: cleaned.points, name: nameEl ? nameEl.textContent.trim() : '', removed: cleaned.removed };
+}
+
+/* =============================================================
+   Geo maths
+============================================================= */
+function haversine(a,b){
+  const R=6371, toRad=Math.PI/180;
+  const dLat=(b.lat-a.lat)*toRad, dLng=(b.lng-a.lng)*toRad;
+  const h=Math.sin(dLat/2)**2 + Math.cos(a.lat*toRad)*Math.cos(b.lat*toRad)*Math.sin(dLng/2)**2;
+  return 2*R*Math.asin(Math.min(1,Math.sqrt(h)));
+}
+function totalDistance(pts){ let d=0; for(let i=1;i<pts.length;i++) d+=haversine(pts[i-1],pts[i]); return d; }
+function elevationGain(pts){
+  let gain=0, prev=null;
+  for (const p of pts){
+    if (p.ele==null) continue;
+    if (prev!=null && p.ele-prev>1) gain += p.ele-prev;
+    if (prev==null || Math.abs(p.ele-prev)>1) prev=p.ele;
+  }
+  return gain;
+}
+function recordedTime(pts){
+  const t = pts.map(p=>p.time).filter(Boolean);
+  if (t.length<2) return 0;
+  return (Math.max(...t)-Math.min(...t))/60000;
+}
+function boundsOf(pts){
+  let minLng=Infinity,maxLng=-Infinity,minLat=Infinity,maxLat=-Infinity;
+  for (const p of pts){
+    if(p.lng<minLng)minLng=p.lng; if(p.lng>maxLng)maxLng=p.lng;
+    if(p.lat<minLat)minLat=p.lat; if(p.lat>maxLat)maxLat=p.lat;
+  }
+  return {minLng,maxLng,minLat,maxLat};
+}
+function fmtDuration(min){
+  if(!min) return '—';
+  const h=Math.floor(min/60), m=Math.round(min%60);
+  return h ? h+'h '+m+'m' : m+'m';
+}
+function fmtClock(sec){
+  if (sec==null) return null;
+  const h=Math.floor(sec/3600), m=Math.floor((sec%3600)/60), s=Math.floor(sec%60);
+  const pad=n=>String(n).padStart(2,'0');
+  return h ? h+':'+pad(m)+':'+pad(s) : pad(m)+':'+pad(s);
+}
+
+/* =============================================================
+   Status + helpers
+============================================================= */
+let statusTimer=null;
+function showStatus(msg,type){
+  statusEl.textContent = msg;
+  statusEl.className = 'status'+(type?' '+type:'');
+  statusEl.style.display='block';
+  clearTimeout(statusTimer);
+  statusTimer=setTimeout(()=>{statusEl.style.display='none';},6000);
+}
+const sleep = ms => new Promise(r=>setTimeout(r,ms));
+const once = (o,ev) => new Promise(res=>o.once(ev,res));
+function downloadBlob(blob,filename){
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url; a.download=filename; a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),5000);
+}
+function esc(s){
+  return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function textLines(v){
+  return String(v||'').split('\n').map(l=>l.trim()).filter(Boolean);
+}
+function safeName(s){
+  return (String(s||'route').trim().replace(/[^\w\-]+/g,'-').replace(/^-+|-+$/g,'') || 'route').slice(0,60);
+}
+
+/* =============================================================
+   Tabs
+============================================================= */
+$('tabs').addEventListener('click', e => {
+  const btn = e.target.closest('.tab');
+  if (!btn) return;
+  activeTab = btn.dataset.tab;
+  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active', t===btn));
+  document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('active', p.id==='panel-'+activeTab));
+  if (activeTab !== 'animate'){ stopPlayback(false); resetPlayback(); }
+  paintLiveHud();
+  saveSettings();
+});
+
+/* =============================================================
+   File intake
+============================================================= */
+async function addFiles(fileList){
+  const incoming = Array.from(fileList).filter(f=>/\.gpx$/i.test(f.name)||(f.type||'').includes('xml'));
+  if (!incoming.length){ showStatus('Those files are not GPX.','error'); return; }
+  const room = MAX_FILES - files.length;
+  if (room<=0){ showStatus('Already at the '+MAX_FILES+'-file limit.','error'); return; }
+
+  const batch = incoming.slice(0,room);
+  const skipped = incoming.length-batch.length;
+  const failures=[]; let added=0, dropped=0;
+
+  for (const file of batch){
+    try{
+      const r = parseGPX(await file.text());
+      dropped += r.removed;
+      files.push({
+        id:'f'+Date.now()+'_'+Math.random().toString(36).slice(2,7),
+        name: r.name || file.name.replace(/\.gpx$/i,''),
+        description:'', points:r.points
+      });
+      added++;
+    }catch(err){ failures.push(file.name+' ('+err.message+')'); }
+  }
+
+  renderFileList();
+  if (added) render();
+
+  const notes=[];
+  if (added) notes.push('Loaded '+added+' file'+(added>1?'s':'')+'.');
+  if (dropped) notes.push(dropped+' stray point'+(dropped>1?'s':'')+' filtered out.');
+  if (skipped) notes.push(skipped+' skipped — limit is '+MAX_FILES+'.');
+  if (failures.length) notes.push('Could not read: '+failures.join('; '));
+  showStatus(notes.join(' '), failures.length && !added ? 'error' : 'success');
+}
+
+gpxInput.addEventListener('change', e=>{ addFiles(e.target.files); gpxInput.value=''; });
+uploadZone.addEventListener('click', ()=>gpxInput.click());
+uploadZone.addEventListener('dragover', e=>{ e.preventDefault(); uploadZone.classList.add('dragover'); });
+uploadZone.addEventListener('dragleave', ()=>uploadZone.classList.remove('dragover'));
+uploadZone.addEventListener('drop', e=>{
+  e.preventDefault(); uploadZone.classList.remove('dragover');
+  if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
+});
+['dragover','drop'].forEach(ev=>document.addEventListener(ev, e=>e.preventDefault()));
+
+clearBtn.onclick = () => {
+  if (!files.length) return;
+  files = [];
+  renderFileList();
+  render();
+  showStatus('Cleared.','success');
+};
+fitBtn.onclick = () => fitRoute(500);
+
+/* =============================================================
+   File list
+============================================================= */
+function renderFileList(){
+  filesList.textContent='';
+  if (!files.length){
+    const h=document.createElement('div');
+    h.className='empty-hint';
+    h.textContent='No files loaded. Everything stays on your device.';
+    filesList.appendChild(h);
+    stats.style.display='none';
+    setEnabled();
+    return;
+  }
+  files.forEach((f,idx)=>{
+    const item=document.createElement('div');
+    item.className='file-item';
+    item.style.borderLeftColor = PALETTE[idx%PALETTE.length];
+
+    const header=document.createElement('div'); header.className='file-header';
+    const nm=document.createElement('div'); nm.className='file-name';
+    nm.textContent=(idx+1)+'. '+f.name; nm.title=f.name;
+
+    const actions=document.createElement('div'); actions.className='file-actions';
+    const mk=(t,title,dis,fn)=>{ const b=document.createElement('button');
+      b.className='mini-btn'; b.textContent=t; b.title=title; b.disabled=dis; b.onclick=fn; return b; };
+    actions.append(
+      mk('↑','Move up', idx===0, ()=>{ [files[idx-1],files[idx]]=[files[idx],files[idx-1]]; renderFileList(); render(); }),
+      mk('↓','Move down', idx===files.length-1, ()=>{ [files[idx+1],files[idx]]=[files[idx],files[idx+1]]; renderFileList(); render(); })
+    );
+    const del=mk('×','Remove',false,()=>{ files.splice(idx,1); renderFileList(); render(); });
+    del.classList.add('danger'); actions.appendChild(del);
+    header.append(nm,actions);
+
+    const meta=document.createElement('div'); meta.className='file-meta';
+    meta.textContent = totalDistance(f.points).toFixed(1)+' km · '+f.points.length+' pts';
+
+    item.append(header,meta);
+
+    const desc=document.createElement('textarea');
+    desc.className='desc-input'; desc.rows=2;
+    desc.placeholder='Caption shown during the animation (optional)';
+    desc.value=f.description;
+    desc.oninput=e=>{ f.description=e.target.value; buildSegments(); };
+    item.appendChild(desc);
+
+    filesList.appendChild(item);
+  });
+}
+
+function setEnabled(){
+  const n = files.length;
+  mergeBtn.disabled = n < 2;
+  mergeHint.style.display = n < 2 ? 'block' : 'none';
+  mergeHint.textContent = n === 0 ? 'Load two or more files to merge.'
+                                  : 'Load at least one more file to merge.';
+  [playBtn,resetBtn,exportBtn].forEach(b=>b.disabled = n===0 || busy);
+  animateHint.style.display = n ? 'none' : 'block';
+  [imgPreviewBtn,imgExportBtn].forEach(b=>b.disabled = n===0 || busy);
+  imageHint.style.display = n ? 'none' : 'block';
+  [posterPreviewBtn,posterExportBtn].forEach(b=>b.disabled = n===0 || busy);
+  posterHint.style.display = n ? 'none' : 'block';
+  [fitBtn,clearBtn].forEach(b=>b.disabled = n===0);
+}
+
+/* =============================================================
+   Derive + draw
+============================================================= */
+function buildSegments(){
+  segments=[]; let off=0;
+  files.forEach(f=>{
+    segments.push({ startIndex:off, endIndex:off+f.points.length-1,
+                    description:f.description.trim(), title:f.name });
+    off+=f.points.length;
+  });
+}
+function buildDerived(){
+  cumDist=new Array(allPoints.length).fill(0);
+  cumGain=new Array(allPoints.length).fill(0);
+  let d=0,g=0,prevEle=null;
+  eleMin=Infinity; eleMax=-Infinity; hasEle=false; firstTime=null;
+  for (let i=0;i<allPoints.length;i++){
+    const p=allPoints[i];
+    if(i>0) d+=haversine(allPoints[i-1],p);
+    cumDist[i]=d;
+    if(p.ele!=null){
+      hasEle=true;
+      if(p.ele<eleMin)eleMin=p.ele;
+      if(p.ele>eleMax)eleMax=p.ele;
+      if(prevEle!=null && p.ele-prevEle>1) g+=p.ele-prevEle;
+      if(prevEle==null||Math.abs(p.ele-prevEle)>1) prevEle=p.ele;
+    }
+    cumGain[i]=g;
+    if(p.time!=null && firstTime==null) firstTime=p.time;
+  }
+  if(!hasEle){ eleMin=0; eleMax=1; }
+  if(eleMax-eleMin<1) eleMax=eleMin+1;
+}
+function pushRouteData(){
+  map.getSource('tracks').setData({
+    type:'FeatureCollection',
+    features: files.map((f,i)=>({
+      type:'Feature',
+      properties:{ color: PALETTE[i%PALETTE.length] },
+      geometry:{ type:'LineString', coordinates:f.points.map(p=>[p.lng,p.lat]) }
+    }))
+  });
+}
+function render(){
+  allPoints = files.flatMap(f=>f.points);
+  buildSegments(); buildDerived();
+  setEnabled();
+
+  if(!files.length){
+    if(styleReady){
+      map.getSource('tracks').setData(emptyFC());
+      map.getSource('progress').setData(emptyFC());
+      map.getSource('marker').setData(emptyFC());
+    }
+    stats.style.display='none';
+    clearHud();
+    return;
+  }
+  updateStats();
+  stats.style.display='block';
+  if(!styleReady) return;
+  pushRouteData();
+  fitRoute(600);
+  resetPlayback();
+}
+function fitRoute(duration){
+  if(!allPoints.length) return;
+  const b=boundsOf(allPoints);
+  map.fitBounds([[b.minLng,b.minLat],[b.maxLng,b.maxLat]],{padding:60,duration:duration||0});
+}
+function updateStats(){
+  $('statDistance').textContent  = totalDistance(allPoints).toFixed(2)+' km';
+  $('statElevation').textContent = Math.round(elevationGain(allPoints))+' m';
+  $('statDuration').textContent  = fmtDuration(recordedTime(allPoints));
+  $('statPoints').textContent    = allPoints.length.toLocaleString();
+}
+
+/* =============================================================
+   HUD
+============================================================= */
+function syncHudSize(){
+  const c=map.getCanvas();
+  if (!c) return;
+  hud.width=c.width; hud.height=c.height;
+  hud.style.width=map.getContainer().clientWidth+'px';
+  hud.style.height=map.getContainer().clientHeight+'px';
+}
+function clearHud(){
+  const ctx=hud.getContext('2d');
+  if(ctx) ctx.clearRect(0,0,hud.width,hud.height);
+}
+function hudState(){
+  const i=Math.max(0,Math.min(allPoints.length-1,Math.floor(cursor)));
+  const p=allPoints[i];
+  let elapsed=null;
+  if(firstTime!=null && p && p.time!=null) elapsed=(p.time-firstTime)/1000;
+  return { i, dist:cumDist[i]||0, gain:cumGain[i]||0, elapsed };
+}
+function roundRect(ctx,x,y,w,h,r){
+  ctx.beginPath(); ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+}
+function wrapText(ctx,text,maxWidth){
+  const lines=[];
+  for(const para of String(text).split('\n')){
+    let line='';
+    for(const word of para.split(/\s+/)){
+      const test=line?line+' '+word:word;
+      if(ctx.measureText(test).width>maxWidth && line){ lines.push(line); line=word; }
+      else line=test;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+function drawHud(ctx,W,H){
+  ctx.clearRect(0,0,W,H);
+  if(!allPoints.length || activeTab!=='animate') return;
+  const s=Math.max(0.55,Math.min(W/1280,H/720));
+  const st=hudState();
+  const font=(w,sz)=>w+' '+Math.round(sz*s)+'px -apple-system, Segoe UI, Roboto, sans-serif';
+  let statsBottom = 20*s;
+
+  /* live stats card */
+  if(showStatsHud.checked){
+    const rows=[[st.dist.toFixed(2),'km'],[String(Math.round(st.gain)),'m climb']];
+    const clock=fmtClock(st.elapsed);
+    if(clock) rows.push([clock,'elapsed']);
+
+    const pad=18*s, rowH=62*s, labelDy=38*s;
+    let w=0;
+    ctx.font=font('700',34); rows.forEach(r=>w=Math.max(w,ctx.measureText(r[0]).width));
+    ctx.font=font('500',15);  rows.forEach(r=>w=Math.max(w,ctx.measureText(r[1]).width));
+    const cardW=w+pad*2, cardH=pad*2+rows.length*rowH-8*s;
+    const x=20*s, y=20*s;
+    statsBottom = y+cardH+14*s;
+
+    ctx.fillStyle='rgba(17,22,28,0.80)';
+    roundRect(ctx,x,y,cardW,cardH,12*s); ctx.fill();
+    ctx.textAlign='left'; ctx.textBaseline='top';
+    let ry=y+pad;
+    rows.forEach(r=>{
+      ctx.fillStyle='#ffffff'; ctx.font=font('700',34);
+      ctx.fillText(r[0],x+pad,ry);
+      ctx.fillStyle='rgba(255,255,255,0.62)'; ctx.font=font('500',15);
+      ctx.fillText(r[1],x+pad,ry+labelDy);
+      ry+=rowH;
+    });
+  }
+
+  /* free text */
+  const ft=textLines(hudFreeText.value);
+  if(ft.length){
+    ctx.font=font('600',22);
+    const lh=30*s, pad=14*s;
+    let boxW=0; ft.forEach(l=>boxW=Math.max(boxW,ctx.measureText(l).width));
+    boxW+=pad*2;
+    const boxH=ft.length*lh+pad*2-6*s;
+    let bx, by;
+    const pos=hudTextPos.value;
+    if(pos==='tr'){ bx=W-boxW-20*s; by=20*s; }
+    else if(pos==='tl'){ bx=20*s; by=statsBottom; }
+    else { bx=20*s; by=H-boxH-(showElevStrip.checked&&hasEle?136*s:20*s); }
+
+    ctx.fillStyle='rgba(17,22,28,0.72)';
+    roundRect(ctx,bx,by,boxW,boxH,10*s); ctx.fill();
+    ctx.fillStyle='#ffffff'; ctx.textAlign='left'; ctx.textBaseline='top';
+    ft.forEach((l,i)=>ctx.fillText(l,bx+pad,by+pad+i*lh));
+  }
+
+  /* elevation strip */
+  if(showElevStrip.checked && hasEle){
+    const stripH=96*s, mh=20*s;
+    const x0=20*s, x1=W-20*s, y1=H-mh, y0=y1-stripH, w=x1-x0;
+    ctx.fillStyle='rgba(17,22,28,0.72)';
+    roundRect(ctx,x0,y0,w,stripH,10*s); ctx.fill();
+
+    const inX=x0+14*s, inW=w-28*s, inY=y0+26*s, inH=stripH-40*s;
+    const N=Math.min(600,allPoints.length);
+    const px=k=>inX+(k/(N-1))*inW;
+    const py=k=>{
+      const p=allPoints[Math.round(k/(N-1)*(allPoints.length-1))];
+      const e=p.ele==null?eleMin:p.ele;
+      return inY+inH-((e-eleMin)/(eleMax-eleMin))*inH;
+    };
+    ctx.beginPath(); ctx.moveTo(inX,inY+inH);
+    for(let k=0;k<N;k++) ctx.lineTo(px(k),py(k));
+    ctx.lineTo(inX+inW,inY+inH); ctx.closePath();
+    ctx.fillStyle='rgba(255,255,255,0.16)'; ctx.fill();
+
+    const frac=st.i/(allPoints.length-1||1);
+    const kEnd=Math.max(1,Math.round(frac*(N-1)));
+    ctx.save();
+    ctx.beginPath(); ctx.rect(inX,inY-4*s,Math.max(0,px(kEnd)-inX),inH+10*s); ctx.clip();
+    ctx.beginPath(); ctx.moveTo(inX,inY+inH);
+    for(let k=0;k<=kEnd;k++) ctx.lineTo(px(k),py(k));
+    ctx.lineTo(px(kEnd),inY+inH); ctx.closePath();
+    ctx.fillStyle='rgba(255,107,53,0.75)'; ctx.fill();
+    ctx.restore();
+
+    ctx.beginPath(); ctx.arc(px(kEnd),py(kEnd),5.5*s,0,Math.PI*2);
+    ctx.fillStyle='#ff6b35'; ctx.fill();
+    ctx.lineWidth=2*s; ctx.strokeStyle='#fff'; ctx.stroke();
+
+    ctx.textAlign='left'; ctx.textBaseline='top';
+    ctx.fillStyle='rgba(255,255,255,0.75)'; ctx.font=font('600',14);
+    ctx.fillText(Math.round(eleMax)+' m',inX,y0+7*s);
+    ctx.textAlign='right';
+    ctx.fillText(Math.round(eleMin)+' m',inX+inW,y0+7*s);
+  }
+
+  /* caption */
+  if(activeCaption){
+    const pad=26*s, maxW=W*0.66;
+    ctx.font=font('600',32);
+    const titleLines=wrapText(ctx,activeCaption.title,maxW);
+    ctx.font=font('400',25);
+    const bodyLines=activeCaption.description?wrapText(ctx,activeCaption.description,maxW):[];
+    const lhT=40*s, lhB=34*s;
+    let boxW=0;
+    ctx.font=font('600',32); titleLines.forEach(l=>boxW=Math.max(boxW,ctx.measureText(l).width));
+    ctx.font=font('400',25);  bodyLines.forEach(l=>boxW=Math.max(boxW,ctx.measureText(l).width));
+    boxW+=pad*2;
+    const boxH=pad*2+titleLines.length*lhT+(bodyLines.length?bodyLines.length*lhB+10*s:0);
+    const bx=(W-boxW)/2, by=(H-boxH)/2;
+    ctx.fillStyle='rgba(17,22,28,0.88)';
+    roundRect(ctx,bx,by,boxW,boxH,14*s); ctx.fill();
+    ctx.textAlign='center'; ctx.textBaseline='top';
+    let y=by+pad;
+    ctx.fillStyle='#ffffff'; ctx.font=font('600',32);
+    titleLines.forEach(l=>{ ctx.fillText(l,W/2,y); y+=lhT; });
+    if(bodyLines.length){
+      y+=10*s;
+      ctx.fillStyle='rgba(255,255,255,0.92)'; ctx.font=font('400',25);
+      bodyLines.forEach(l=>{ ctx.fillText(l,W/2,y); y+=lhB; });
+    }
+  }
+}
+function paintLiveHud(){
+  if(!hud.width) syncHudSize();
+  const ctx=hud.getContext('2d');
+  if(ctx) drawHud(ctx,hud.width,hud.height);
+}
+
+/* =============================================================
+   Playback
+============================================================= */
+function drawProgress(){
+  if(!styleReady||!allPoints.length) return;
+  const upto=Math.max(1,Math.min(allPoints.length,Math.floor(cursor)+1));
+  const feats=[];
+  segments.forEach((seg,i)=>{
+    const from=seg.startIndex, to=Math.min(seg.endIndex,upto-1);
+    if(to>from){
+      feats.push({ type:'Feature', properties:{color:PALETTE[i%PALETTE.length]},
+        geometry:{type:'LineString',coordinates:allPoints.slice(from,to+1).map(p=>[p.lng,p.lat])} });
+    }
+  });
+  map.getSource('progress').setData({type:'FeatureCollection',features:feats});
+
+  const p=allPoints[Math.min(allPoints.length-1,Math.floor(cursor))];
+  map.getSource('marker').setData({type:'FeatureCollection',
+    features:[{type:'Feature',properties:{},geometry:{type:'Point',coordinates:[p.lng,p.lat]}}]});
+
+  if(playing && followCam.checked) map.jumpTo({center:[p.lng,p.lat],zoom:Math.max(map.getZoom(),12.5)});
+  paintLiveHud();
+}
+function captionAt(i){
+  for(const seg of segments)
+    if(seg.description && i>=seg.startIndex && !firedCaptions.has(seg.startIndex)) return seg;
+  return null;
+}
+function showCaption(seg){
+  firedCaptions.add(seg.startIndex);
+  activeCaption=seg;
+  pauseUntil=performance.now()+parseFloat(captionSlider.value)*1000;
+  paintLiveHud();
+}
+function hideCaption(){ activeCaption=null; paintLiveHud(); }
+
+function tick(now){
+  if(!playing) return;
+  const dt=Math.min(100,now-lastFrame);
+  lastFrame=now;
+  if(activeCaption){
+    if(now>=pauseUntil) hideCaption();
+  }else{
+    const seg=captionAt(Math.floor(cursor));
+    if(seg) showCaption(seg);
+    else{
+      const duration=BASE_DURATION/parseFloat(speedSlider.value);
+      cursor+=(allPoints.length/duration)*dt;
+      if(cursor>=allPoints.length-1){
+        cursor=allPoints.length-1;
+        drawProgress(); stopPlayback(true); return;
+      }
+      drawProgress();
+    }
+  }
+  map.triggerRepaint();
+  rafId=requestAnimationFrame(tick);
+}
+function startPlayback(){
+  if(!allPoints.length) return;
+  if(cursor>=allPoints.length-1) resetPlayback();
+  playing=true; playBtn.textContent='⏸ Pause';
+  lastFrame=performance.now();
+  rafId=requestAnimationFrame(tick);
+}
+function stopPlayback(finished){
+  playing=false; cancelAnimationFrame(rafId);
+  playBtn.textContent = finished ? '▶ Replay' : '▶ Play';
+  hideCaption();
+}
+function resetPlayback(){
+  stopPlayback(false);
+  cursor=0; firedCaptions.clear();
+  drawProgress();
+}
+playBtn.onclick = ()=> playing ? stopPlayback(false) : startPlayback();
+resetBtn.onclick = ()=>{ resetPlayback(); fitRoute(500); };
+
+/* =============================================================
+   1. MERGE — produce a single GPX file
+============================================================= */
+function buildMergedGPX(){
+  const structure = mergeStructure.value;
+  const timeMode  = mergeTime.value;
+  const keepEle   = mergeEle.checked;
+  const name      = (mergeName.value || 'Merged route').trim();
+
+  // Rebase timestamps so stages run back to back with no gap.
+  const offsets = files.map(()=>0);
+  if (timeMode === 'sequential'){
+    let cursorTime = null;
+    files.forEach((f,i)=>{
+      const times = f.points.map(p=>p.time).filter(Boolean);
+      if (!times.length) return;
+      const start = Math.min(...times), end = Math.max(...times);
+      if (cursorTime == null) cursorTime = end;
+      else { offsets[i] = cursorTime - start; cursorTime = end + offsets[i]; }
+    });
+  }
+
+  const iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/,'Z');
+  const pt = (p,off) => {
+    let s = '      <trkpt lat="'+p.lat.toFixed(7)+'" lon="'+p.lng.toFixed(7)+'">';
+    const bits = [];
+    if (keepEle && p.ele != null) bits.push('<ele>'+p.ele.toFixed(1)+'</ele>');
+    if (timeMode !== 'strip' && p.time != null) bits.push('<time>'+iso(p.time+off)+'</time>');
+    if (bits.length) s += bits.join('');
+    return s + '</trkpt>\n';
+  };
+
+  let body = '';
+  if (structure === 'tracks'){
+    files.forEach((f,i)=>{
+      body += '  <trk>\n    <name>'+esc(f.name)+'</name>\n    <trkseg>\n';
+      f.points.forEach(p=>{ body += pt(p, offsets[i]); });
+      body += '    </trkseg>\n  </trk>\n';
+    });
+  } else {
+    body += '  <trk>\n    <name>'+esc(name)+'</name>\n';
+    if (structure === 'segments'){
+      files.forEach((f,i)=>{
+        body += '    <trkseg>\n';
+        f.points.forEach(p=>{ body += pt(p, offsets[i]); });
+        body += '    </trkseg>\n';
+      });
+    } else {
+      body += '    <trkseg>\n';
+      files.forEach((f,i)=>{ f.points.forEach(p=>{ body += pt(p, offsets[i]); }); });
+      body += '    </trkseg>\n';
+    }
+    body += '  </trk>\n';
+  }
+
+  const b = boundsOf(allPoints);
+  let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
+  xml += '<gpx version="1.1" creator="'+APP_NAME+'" xmlns="http://www.topografix.com/GPX/1/1" '+
+         'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '+
+         'xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd">\n';
+  xml += '  <metadata>\n    <name>'+esc(name)+'</name>\n';
+  xml += '    <time>'+iso(Date.now())+'</time>\n';
+  xml += '    <bounds minlat="'+b.minLat.toFixed(7)+'" minlon="'+b.minLng.toFixed(7)+
+         '" maxlat="'+b.maxLat.toFixed(7)+'" maxlon="'+b.maxLng.toFixed(7)+'"/>\n';
+  xml += '  </metadata>\n';
+  xml += body;
+  xml += '</gpx>\n';
+  return xml;
+}
+
+mergeBtn.onclick = () => {
+  if (files.length < 2) return;
+  try{
+    const xml = buildMergedGPX();
+    const blob = new Blob([xml], { type:'application/gpx+xml' });
+    downloadBlob(blob, safeName(mergeName.value||'merged-route')+'.gpx');
+    showStatus('Merged '+files.length+' files — '+totalDistance(allPoints).toFixed(1)+
+               ' km, '+allPoints.length.toLocaleString()+' points, '+
+               (blob.size/1024).toFixed(0)+' KB.', 'success');
+  }catch(err){
+    console.error(err);
+    showStatus('Merge failed: '+err.message,'error');
+  }
+};
+
+/* =============================================================
+   2. VIDEO EXPORT
+============================================================= */
+function pickMime(){
+  for(const m of ['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'])
+    if(window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
+  return null;
+}
+async function resizeMapFor(targetW,targetH){
+  const dpr=window.devicePixelRatio||1;
+  const cssW=Math.round(targetW/dpr), cssH=Math.round(targetH/dpr);
+  document.body.classList.add('exporting');
+  mapWrap.style.width=cssW+'px'; mapWrap.style.height=cssH+'px';
+  const fit=Math.min(1,(window.innerWidth-24)/cssW,(window.innerHeight-24)/cssH);
+  mapWrap.style.transform='scale('+fit+')';
+  map.resize(); syncHudSize();
+  await sleep(140);
+  if(!map.loaded()) await once(map,'idle');
+  return {cssW,cssH};
+}
+function restoreMapSize(){
+  document.body.classList.remove('exporting');
+  mapWrap.style.width=''; mapWrap.style.height=''; mapWrap.style.transform='';
+  map.resize(); syncHudSize(); paintLiveHud();
+}
+
+exportBtn.onclick = async () => {
+  if(!allPoints.length||busy) return;
+  const mime=pickMime();
+  if(!mime){ showStatus('This browser cannot record video. Try Chrome, Edge or Firefox.','error'); return; }
+
+  busy=true; setEnabled();
+  recBadge.classList.add('on'); recText.textContent='Recording';
+  let restored=false;
+
+  try{
+    if(resSelect.value!=='screen'){
+      const [tw,th]=resSelect.value.split('x').map(Number);
+      await resizeMapFor(tw,th);
+    }
+    const src=map.getCanvas();
+    const outW=src.width, outH=src.height;
+
+    const out=document.createElement('canvas'); out.width=outW; out.height=outH;
+    const ctx=out.getContext('2d');
+    const hudLayer=document.createElement('canvas'); hudLayer.width=outW; hudLayer.height=outH;
+    const hctx=hudLayer.getContext('2d');
+
+    const stream=out.captureStream(parseInt(fpsSelect.value,10));
+    const chunks=[];
+    const rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:parseInt(bitrateSelect.value,10)*1e6});
+    rec.ondataavailable=e=>{ if(e.data.size) chunks.push(e.data); };
+    const stopped=new Promise(res=>{ rec.onstop=res; });
+
+    let compositing=true;
+    (function composite(){
+      if(!compositing) return;
+      ctx.fillStyle='#ffffff'; ctx.fillRect(0,0,outW,outH);
+      ctx.drawImage(src,0,0,outW,outH);
+      drawHud(hctx,outW,outH);
+      ctx.drawImage(hudLayer,0,0);
+      requestAnimationFrame(composite);
+    })();
+
+    resetPlayback(); fitRoute(0);
+    await sleep(450);
+    rec.start();
+    await sleep(200);
+    startPlayback();
+    await new Promise(res=>{
+      const t=setInterval(()=>{ if(!playing){ clearInterval(t); res(); } },120);
+    });
+
+    const hold=parseInt(holdSelect.value,10);
+    if(hold){
+      recText.textContent='Finishing';
+      const end=performance.now()+hold;
+      while(performance.now()<end){ map.triggerRepaint(); await sleep(60); }
+    }
+    await sleep(250);
+    rec.stop(); await stopped; compositing=false;
+
+    restoreMapSize(); restored=true;
+
+    const blob=new Blob(chunks,{type:'video/webm'});
+    downloadBlob(blob, safeName(files[0].name)+'-animation.webm');
+    showStatus('Saved WebM — '+outW+'×'+outH+', '+(blob.size/1048576).toFixed(1)+' MB.','success');
+  }catch(err){
+    console.error(err);
+    showStatus('Export failed: '+err.message,'error');
+  }finally{
+    if(!restored) restoreMapSize();
+    busy=false; setEnabled();
+    recBadge.classList.remove('on');
+    fitRoute(400);
+  }
+};
+
+/* =============================================================
+   3. TRANSPARENT IMAGE
+============================================================= */
+/* Web-Mercator y, expressed in DEGREES so it is directly comparable to
+   longitude. Without the 180/PI factor the y span comes out in radians
+   while x is in degrees, which squashes every route by ~57x. */
+const mercY = lat => (180/Math.PI) * Math.log(Math.tan(Math.PI/4 + (lat*Math.PI/180)/2));
+
+function routeProjector(w,h,padX,padY){
+  const b=boundsOf(allPoints);
+  const x0=b.minLng, y0=mercY(b.minLat), y1=mercY(b.maxLat);
+  const spanX=Math.max(b.maxLng-b.minLng,1e-9), spanY=Math.max(y1-y0,1e-9);
+  const sc=Math.min(w/spanX, h/spanY);
+  const drawW=spanX*sc, drawH=spanY*sc;
+  const offX=padX+(w-drawW)/2, offY=padY+(h-drawH)/2;
+  return {
+    px: p => offX + (p.lng-x0)*sc,
+    py: p => offY + drawH - (mercY(p.lat)-y0)*sc,
+    drawW, drawH, offX, offY
+  };
+}
+function statsParts(){
+  const out=[];
+  out.push(totalDistance(allPoints).toFixed(1)+' km');
+  const g=Math.round(elevationGain(allPoints));
+  if(g>0) out.push(g+' m climb');
+  const t=recordedTime(allPoints);
+  if(t>0) out.push(fmtDuration(t));
+  return out;
+}
+
+function buildTransparentPNG(){
+  const longest=parseInt(imgSize.value,10);
+  const b=boundsOf(allPoints);
+  const spanX=Math.max(b.maxLng-b.minLng,1e-9);
+  const spanY=Math.max(mercY(b.maxLat)-mercY(b.minLat),1e-9);
+
+  const title=imgTitle.value.trim();
+  const free=textLines(imgFreeText.value);
+  const showStats=imgShowStats.checked;
+
+  const pad=Math.round(longest*0.06);
+  const s=longest/2000;
+  const headH=title?Math.round(96*s):0;
+  const footLines=(showStats?1:0)+free.length;
+  const footH=footLines?Math.round(52*s*footLines+40*s):0;
+
+  let w,h;
+  if(spanX>=spanY){ w=longest; h=Math.max(Math.round(longest*0.3),Math.round(longest*(spanY/spanX))); }
+  else { h=longest; w=Math.max(Math.round(longest*0.3),Math.round(longest*(spanX/spanY))); }
+
+  const W=w+pad*2, H=h+pad*2+headH+footH;
+  const canvas=document.createElement('canvas');
+  canvas.width=W; canvas.height=H;
+  const ctx=canvas.getContext('2d');
+
+  if(imgBg.value!=='transparent'){ ctx.fillStyle=imgBg.value; ctx.fillRect(0,0,W,H); }
+  else ctx.clearRect(0,0,W,H);
+
+  const dark=imgBg.value==='#11161c';
+  const ink=dark?'#f2f4f6':'#161d24';
+  const sub=dark?'rgba(242,244,246,0.62)':'#68747f';
+
+  const proj=routeProjector(w,h,pad,pad+headH);
+  const lw=Math.max(2.5,11*s*parseFloat(imgStroke.value));
+
+  ctx.lineCap='round'; ctx.lineJoin='round'; ctx.lineWidth=lw;
+  files.forEach((f,i)=>{
+    ctx.strokeStyle = imgMono.checked ? (dark?'#f2f4f6':MONO) : PALETTE[i%PALETTE.length];
+    ctx.beginPath();
+    f.points.forEach((p,j)=> j?ctx.lineTo(proj.px(p),proj.py(p)):ctx.moveTo(proj.px(p),proj.py(p)));
+    ctx.stroke();
+  });
+
+  if(imgEndpoints.checked){
+    const ring = imgBg.value==='transparent' ? '#ffffff' : (dark?'#11161c':'#ffffff');
+    const dot=(p,fill)=>{
+      ctx.beginPath(); ctx.arc(proj.px(p),proj.py(p),Math.max(5,17*s),0,Math.PI*2);
+      ctx.fillStyle=fill; ctx.fill();
+      ctx.lineWidth=Math.max(2,5.5*s); ctx.strokeStyle=ring; ctx.stroke();
+      ctx.lineWidth=lw;
+    };
+    dot(allPoints[0],'#2f9e44');
+    dot(allPoints[allPoints.length-1],'#e03131');
+  }
+
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  if(title){
+    ctx.fillStyle=ink;
+    ctx.font='700 '+Math.round(72*s)+'px -apple-system, Segoe UI, Roboto, sans-serif';
+    ctx.fillText(title,W/2,pad+headH*0.45);
+  }
+  let fy=pad+headH+h+38*s;
+  if(showStats){
+    ctx.fillStyle=ink;
+    ctx.font='700 '+Math.round(54*s)+'px -apple-system, Segoe UI, Roboto, sans-serif';
+    ctx.fillText(statsParts().join('   ·   '),W/2,fy);
+    fy+=52*s;
+  }
+  if(free.length){
+    ctx.fillStyle=sub;
+    ctx.font='400 '+Math.round(34*s)+'px -apple-system, Segoe UI, Roboto, sans-serif';
+    free.forEach(l=>{ ctx.fillText(l,W/2,fy); fy+=48*s; });
+  }
+  return canvas;
+}
+
+function buildTransparentSVG(){
+  const longest=2000, s=1;
+  const b=boundsOf(allPoints);
+  const spanX=Math.max(b.maxLng-b.minLng,1e-9);
+  const spanY=Math.max(mercY(b.maxLat)-mercY(b.minLat),1e-9);
+  const title=imgTitle.value.trim();
+  const free=textLines(imgFreeText.value);
+  const showStats=imgShowStats.checked;
+
+  const pad=Math.round(longest*0.06);
+  const headH=title?96:0;
+  const footLines=(showStats?1:0)+free.length;
+  const footH=footLines?52*footLines+40:0;
+  let w,h;
+  if(spanX>=spanY){ w=longest; h=Math.max(600,Math.round(longest*(spanY/spanX))); }
+  else { h=longest; w=Math.max(600,Math.round(longest*(spanX/spanY))); }
+  const W=w+pad*2, H=h+pad*2+headH+footH;
+
+  const proj=routeProjector(w,h,pad,pad+headH);
+  const dark=imgBg.value==='#11161c';
+  const ink=dark?'#f2f4f6':'#161d24';
+  const sub=dark?'rgba(242,244,246,0.62)':'#68747f';
+  const n=v=>Math.round(v*10)/10;
+  const FF='-apple-system, Segoe UI, Roboto, sans-serif';
+  const lw=n(11*parseFloat(imgStroke.value));
+
+  let out='<?xml version="1.0" encoding="UTF-8"?>\n';
+  out+='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+W+' '+H+'" width="'+W+'" height="'+H+'">\n';
+  out+='<title>'+esc(title||files[0].name||'Route')+'</title>\n';
+  if(imgBg.value!=='transparent') out+='<rect width="'+W+'" height="'+H+'" fill="'+imgBg.value+'"/>\n';
+
+  files.forEach((f,i)=>{
+    const d=f.points.map((p,j)=>(j?'L':'M')+n(proj.px(p))+' '+n(proj.py(p))).join(' ');
+    const col = imgMono.checked ? (dark?'#f2f4f6':MONO) : PALETTE[i%PALETTE.length];
+    out+='<path d="'+d+'" fill="none" stroke="'+col+'" stroke-width="'+lw+
+         '" stroke-linecap="round" stroke-linejoin="round"/>\n';
+  });
+
+  if(imgEndpoints.checked){
+    const ring = imgBg.value==='transparent' ? '#ffffff' : (dark?'#11161c':'#ffffff');
+    const dot=(p,fill)=>'<circle cx="'+n(proj.px(p))+'" cy="'+n(proj.py(p))+
+      '" r="17" fill="'+fill+'" stroke="'+ring+'" stroke-width="5.5"/>\n';
+    out+=dot(allPoints[0],'#2f9e44');
+    out+=dot(allPoints[allPoints.length-1],'#e03131');
+  }
+
+  if(title)
+    out+='<text x="'+(W/2)+'" y="'+(pad+headH*0.45)+'" text-anchor="middle" dominant-baseline="middle" '+
+         'font-family="'+FF+'" font-size="72" font-weight="700" fill="'+ink+'">'+esc(title)+'</text>\n';
+
+  let fy=pad+headH+h+38;
+  if(showStats){
+    out+='<text x="'+(W/2)+'" y="'+fy+'" text-anchor="middle" dominant-baseline="middle" font-family="'+FF+
+         '" font-size="54" font-weight="700" fill="'+ink+'">'+esc(statsParts().join('   ·   '))+'</text>\n';
+    fy+=52;
+  }
+  free.forEach(l=>{
+    out+='<text x="'+(W/2)+'" y="'+fy+'" text-anchor="middle" dominant-baseline="middle" font-family="'+FF+
+         '" font-size="34" fill="'+sub+'">'+esc(l)+'</text>\n';
+    fy+=48;
+  });
+
+  out+='</svg>\n';
+  return out;
+}
+
+function imageFilename(ext){
+  return safeName(imgTitle.value || files[0].name || 'route')+'-artwork.'+ext;
+}
+
+imgExportBtn.onclick = () => {
+  if(!allPoints.length) return;
+  try{
+    if(imgFormat.value==='svg'){
+      const svg=buildTransparentSVG();
+      downloadBlob(new Blob([svg],{type:'image/svg+xml'}), imageFilename('svg'));
+      showStatus('Saved SVG — vector, '+(svg.length/1024).toFixed(0)+' KB.','success');
+    }else{
+      const canvas=buildTransparentPNG();
+      canvas.toBlob(blob=>{
+        if(!blob){ showStatus('Could not build the image.','error'); return; }
+        downloadBlob(blob, imageFilename('png'));
+        showStatus('Saved PNG — '+canvas.width+'×'+canvas.height+'.','success');
+      },'image/png');
+    }
+  }catch(err){ console.error(err); showStatus('Image export failed: '+err.message,'error'); }
+};
+
+imgPreviewBtn.onclick = () => {
+  if(!allPoints.length) return;
+  try{
+    if(imgFormat.value==='svg'){
+      const svg=buildTransparentSVG();
+      const blob=new Blob([svg],{type:'image/svg+xml'});
+      openPreview(URL.createObjectURL(blob), blob, imageFilename('svg'));
+    }else{
+      const canvas=buildTransparentPNG();
+      canvas.toBlob(blob=>{
+        if(!blob) return;
+        openPreview(URL.createObjectURL(blob), blob, imageFilename('png'));
+      },'image/png');
+    }
+  }catch(err){ console.error(err); showStatus('Preview failed: '+err.message,'error'); }
+};
+
+/* =============================================================
+   4. POSTER — route over a real map
+============================================================= */
+const POSTER_SHAPES = {
+  portrait:  [2,3],
+  square:    [1,1],
+  landscape: [3,2],
+  story:     [9,16]
+};
+
+async function buildPoster(){
+  const [rw,rh]=POSTER_SHAPES[posterOrient.value];
+  const longest=parseInt(posterSize.value,10);
+  let W,H;
+  if(rw>=rh){ W=longest; H=Math.round(longest*rh/rw); }
+  else{ H=longest; W=Math.round(longest*rw/rh); }
+
+  const theme=THEMES[posterTheme.value];
+  const s=longest/2400;
+  const margin=Math.round(W*0.085);
+
+  const title=posterTitle.value.trim() || files[0].name || 'Route';
+  const subtitle=posterSubtitle.value.trim();
+  const free=textLines(posterFreeText.value);
+  const showStats=posterStats.checked;
+
+  // text block height
+  const titleH=Math.round(96*s);
+  const subH=subtitle?Math.round(50*s):0;
+  const statsH=showStats?Math.round(96*s):0;
+  const freeH=free.length?Math.round(free.length*44*s+16*s):0;
+  const textH=titleH+subH+statsH+freeH+Math.round(70*s);
+
+  const mapX=margin, mapY=margin;
+  const mapW=W-margin*2;
+  const mapH=H-margin*2-textH;
+
+  const canvas=document.createElement('canvas');
+  canvas.width=W; canvas.height=H;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle=theme.bg; ctx.fillRect(0,0,W,H);
+
+  /* --- map block --- */
+  let usedMap=false;
+  if(posterMap.checked){
+    const dpr=window.devicePixelRatio||1;
+    const prevCursor=cursor;
+    try{
+      setMarkerVisible(false);
+      cursor=allPoints.length-1;   // full bright route
+      drawProgress();
+      await resizeMapFor(Math.round(mapW), Math.round(mapH));
+      const b=boundsOf(allPoints);
+      map.fitBounds([[b.minLng,b.minLat],[b.maxLng,b.maxLat]],
+                    {padding:Math.round(Math.min(mapW,mapH)*0.08/dpr),duration:0});
+      await sleep(300);
+      await once(map,'idle');
+      await sleep(120);
+      const src=map.getCanvas();
+      ctx.save();
+      ctx.beginPath();
+      roundRect(ctx,mapX,mapY,mapW,mapH,Math.round(10*s));
+      ctx.clip();
+      ctx.globalAlpha=parseFloat(posterMapFade.value);
+      ctx.drawImage(src,mapX,mapY,mapW,mapH);
+      ctx.globalAlpha=1;
+      ctx.restore();
+      usedMap=true;
+    } finally {
+      restoreMapSize();
+      setMarkerVisible(true);
+      cursor=prevCursor;
+      drawProgress();
+    }
+  }
+
+  if(!usedMap){
+    // vector route drawn straight onto the poster
+    const proj=routeProjector(mapW-Math.round(60*s), mapH-Math.round(60*s),
+                              mapX+Math.round(30*s), mapY+Math.round(30*s));
+    ctx.lineCap='round'; ctx.lineJoin='round';
+    ctx.lineWidth=Math.max(3,12*s);
+    files.forEach((f,i)=>{
+      ctx.strokeStyle=PALETTE[i%PALETTE.length];
+      ctx.beginPath();
+      f.points.forEach((p,j)=> j?ctx.lineTo(proj.px(p),proj.py(p)):ctx.moveTo(proj.px(p),proj.py(p)));
+      ctx.stroke();
+    });
+    const dot=(p,fill)=>{
+      ctx.beginPath(); ctx.arc(proj.px(p),proj.py(p),Math.max(5,16*s),0,Math.PI*2);
+      ctx.fillStyle=fill; ctx.fill();
+      ctx.lineWidth=Math.max(2,5*s); ctx.strokeStyle=theme.bg; ctx.stroke();
+    };
+    dot(allPoints[0],'#2f9e44');
+    dot(allPoints[allPoints.length-1],'#e03131');
+  }
+
+  // thin frame around the map block
+  ctx.strokeStyle=theme.rule;
+  ctx.lineWidth=Math.max(1,2*s);
+  roundRect(ctx,mapX,mapY,mapW,mapH,Math.round(10*s));
+  ctx.stroke();
+
+  /* --- text block --- */
+  let y=mapY+mapH+Math.round(64*s);
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+
+  ctx.fillStyle=theme.ink;
+  ctx.font='700 '+Math.round(84*s)+'px -apple-system, Segoe UI, Roboto, sans-serif';
+  ctx.fillText(title,W/2,y);
+  y+=titleH*0.62;
+
+  if(subtitle){
+    ctx.fillStyle=theme.sub;
+    ctx.font='400 '+Math.round(38*s)+'px -apple-system, Segoe UI, Roboto, sans-serif';
+    ctx.fillText(subtitle,W/2,y);
+    y+=subH*0.95;
+  }
+
+  if(showStats){
+    y+=Math.round(18*s);
+    ctx.strokeStyle=theme.rule; ctx.lineWidth=Math.max(1,1.5*s);
+    ctx.beginPath(); ctx.moveTo(margin,y); ctx.lineTo(W-margin,y); ctx.stroke();
+    y+=Math.round(44*s);
+
+    const parts=statsParts();
+    const colW=(W-margin*2)/parts.length;
+    parts.forEach((txt,i)=>{
+      const cx=margin+colW*(i+0.5);
+      const bits=txt.split(' ');
+      const val=bits.shift();
+      ctx.fillStyle=theme.ink;
+      ctx.font='700 '+Math.round(52*s)+'px -apple-system, Segoe UI, Roboto, sans-serif';
+      ctx.fillText(val,cx,y);
+      ctx.fillStyle=theme.sub;
+      ctx.font='400 '+Math.round(26*s)+'px -apple-system, Segoe UI, Roboto, sans-serif';
+      ctx.fillText(bits.join(' '),cx,y+Math.round(40*s));
+    });
+    y+=Math.round(78*s);
+  }
+
+  if(free.length){
+    ctx.fillStyle=theme.sub;
+    ctx.font='400 '+Math.round(30*s)+'px -apple-system, Segoe UI, Roboto, sans-serif';
+    free.forEach(l=>{ ctx.fillText(l,W/2,y); y+=Math.round(44*s); });
+  }
+
+  return canvas;
+}
+
+function posterFilename(){
+  return safeName(posterTitle.value || files[0].name || 'route')+'-poster.png';
+}
+
+async function runPoster(preview){
+  if(!allPoints.length||busy) return;
+  busy=true; setEnabled();
+  showStatus('Rendering poster…');
+  try{
+    const canvas=await buildPoster();
+    await new Promise(res=>{
+      canvas.toBlob(blob=>{
+        if(!blob){ showStatus('Could not build the poster.','error'); res(); return; }
+        if(preview) openPreview(URL.createObjectURL(blob),blob,posterFilename());
+        else{
+          downloadBlob(blob,posterFilename());
+          showStatus('Saved poster — '+canvas.width+'×'+canvas.height+', '+
+                     (blob.size/1048576).toFixed(1)+' MB.','success');
+        }
+        res();
+      },'image/png');
+    });
+  }catch(err){
+    console.error(err);
+    showStatus('Poster failed: '+err.message,'error');
+  }finally{
+    busy=false; setEnabled();
+  }
+}
+posterExportBtn.onclick=()=>runPoster(false);
+posterPreviewBtn.onclick=()=>runPoster(true);
+
+posterStyle.onchange = () => {
+  styleReady=false;
+  map.setStyle(STYLES[posterStyle.value]);
+  saveSettings();
+};
+posterMapFade.oninput = () => {
+  posterMapFadeVal.textContent=Math.round(parseFloat(posterMapFade.value)*100)+'%';
+  saveSettings();
+};
+
+/* =============================================================
+   Preview modal
+============================================================= */
+function openPreview(url,blob,filename){
+  if(modalImg.src && modalImg.src.startsWith('blob:')) URL.revokeObjectURL(modalImg.src);
+  modalImg.src=url;
+  pendingBlob=blob; pendingName=filename;
+  modal.classList.add('on');
+  showStatus('Preview ready.','success');
+}
+modalClose.onclick=()=>{ modal.classList.remove('on'); };
+modal.addEventListener('click', e=>{ if(e.target===modal) modal.classList.remove('on'); });
+modalDownload.onclick=()=>{
+  if(pendingBlob) downloadBlob(pendingBlob,pendingName);
+  modal.classList.remove('on');
+};
+document.addEventListener('keydown', e=>{ if(e.key==='Escape') modal.classList.remove('on'); });
+
+/* =============================================================
+   Settings persistence
+============================================================= */
+const SETTING_FIELDS=[
+  ['mergeStructure','value'],['mergeTime','value'],['mergeEle','checked'],
+  ['speedSlider','value'],['captionSlider','value'],['followCam','checked'],
+  ['showStatsHud','checked'],['showElevStrip','checked'],['hudTextPos','value'],
+  ['resSelect','value'],['fpsSelect','value'],['bitrateSelect','value'],['holdSelect','value'],
+  ['imgFormat','value'],['imgSize','value'],['imgBg','value'],['imgStroke','value'],
+  ['imgEndpoints','checked'],['imgMono','checked'],['imgShowStats','checked'],
+  ['posterOrient','value'],['posterSize','value'],['posterTheme','value'],
+  ['posterMap','checked'],['posterStyle','value'],['posterMapFade','value'],
+  ['posterStats','checked']
+];
+function saveSettings(){
+  try{
+    const d={};
+    SETTING_FIELDS.forEach(([id,prop])=>{ d[id]=$(id)[prop]; });
+    d.__tab=activeTab;
+    localStorage.setItem(SETTINGS_KEY,JSON.stringify(d));
+  }catch(e){ /* private mode — settings just won't persist */ }
+}
+function loadSettings(){
+  let d=null;
+  try{ d=JSON.parse(localStorage.getItem(SETTINGS_KEY)||'null'); }catch(e){}
+  if(d){
+    SETTING_FIELDS.forEach(([id,prop])=>{ if(d[id]!==undefined) $(id)[prop]=d[id]; });
+    if(d.__tab){
+      const btn=document.querySelector('.tab[data-tab="'+d.__tab+'"]');
+      if(btn){
+        activeTab=d.__tab;
+        document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t===btn));
+        document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('active',p.id==='panel-'+activeTab));
+      }
+    }
+  }
+  speedDisplay.textContent='≈'+Math.round(BASE_DURATION/parseFloat(speedSlider.value)/1000)+'s';
+  captionDisplay.textContent=parseFloat(captionSlider.value).toFixed(1)+'s';
+  posterMapFadeVal.textContent=Math.round(parseFloat(posterMapFade.value)*100)+'%';
+  const wanted=STYLES[posterStyle.value];
+  if(wanted && wanted!==initialStyleUrl){ styleReady=false; map.setStyle(wanted); }
+}
+
+speedSlider.oninput=()=>{
+  speedDisplay.textContent='≈'+Math.round(BASE_DURATION/parseFloat(speedSlider.value)/1000)+'s';
+  saveSettings();
+};
+captionSlider.oninput=()=>{
+  captionDisplay.textContent=parseFloat(captionSlider.value).toFixed(1)+'s';
+  saveSettings();
+};
+[showStatsHud,showElevStrip,hudTextPos].forEach(el=>el.onchange=()=>{ paintLiveHud(); saveSettings(); });
+hudFreeText.oninput=()=>paintLiveHud();
+[mergeStructure,mergeTime,mergeEle,followCam,resSelect,fpsSelect,bitrateSelect,holdSelect,
+ imgFormat,imgSize,imgBg,imgStroke,imgEndpoints,imgMono,imgShowStats,
+ posterOrient,posterSize,posterTheme,posterMap,posterStats]
+  .forEach(el=>el.onchange=saveSettings);
+
+/* =============================================================
+   Boot
+============================================================= */
+loadSettings();
+renderFileList();
+syncHudSize();
+</script>
+</body>
+</html>
