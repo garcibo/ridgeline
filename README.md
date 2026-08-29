@@ -1,16 +1,76 @@
 # Ridgeline
 
-Four browser tools for GPX files: **merge** several tracks into one, **animate** a route as video, export **transparent artwork**, and build a **poster** over a real map. Nothing is uploaded — every file stays on your device.
+Five browser tools for GPX files: **merge** tracks, **animate** a route as video, export **artwork** over your own photo, build a **poster** over a real map, and **convert** to other formats. Nothing is uploaded — every file stays on your device.
 
-## The four tools
+## The five tools
 
 **1 · Merge GPX** — combine up to 10 files into a single valid `.gpx`. Choose whether stages stay distinguishable as separate segments, collapse into one continuous line, or remain separate tracks. Timestamps can be kept, removed, or rebased so consecutive stages run back to back.
 
 **2 · Animate** — a marker runs the route with a live stats overlay, an elevation profile strip that fills in behind it, optional per-file captions, and free text that stays on screen. Export as WebM at up to 4K, including vertical 9:16.
 
-**3 · Transparent image** — the route as clean artwork on a transparent background, PNG or SVG, with optional title, stats and free text. For compositing over photos, printing, or stickers.
+**3 · Image** — the route as artwork on a transparent, solid, or **photo** background. Place it across the whole frame or in the top, middle or bottom third. Instagram and Story shapes included. PNG or SVG, with optional title, stats and free text.
 
-**4 · Poster** — the route over a real map, framed with title, subtitle, stats and free text, in three themes and four shapes. Map intensity is adjustable so the route stays the subject.
+**4 · Poster** — the route over a real map, framed with title, subtitle, labelled stats and free text, in three themes and four shapes. Export as PNG, or as SVG sized in real millimetres for A4, A3 or A2.
+
+**5 · Convert** — GPX to GeoJSON, CSV or KML, or a cleaned GPX. Optional simplification on the way out.
+
+## Languages
+
+English and Spanish, switchable from the top right. The language is detected from your browser on first visit and remembered afterwards. Stat headings on posters follow the language — *Distance / Elevation gain / Time* become *Distancia / Desnivel positivo / Tiempo*.
+
+
+## What is new in this build
+
+- **Photo backgrounds** in the Image tab, with EXIF rotation handled so phone photos are not sideways, a darkening slider, and Instagram/Story/Square output shapes
+- **Route placement** — whole frame, or the top, middle or bottom third
+- **Track simplification** (Ramer–Douglas–Peucker) in Merge and Convert. 5–10 m typically removes 80–90% of points with no visible change; the slider shows the exact saving before you commit
+- **Convert tab** — GeoJSON, CSV, KML, or a cleaned GPX
+- **Print-ready SVG posters** sized in millimetres for A4, A3 and A2
+- **Spanish and English**, with poster stat headings following the language
+- **Multi-day trips** report time in days rather than a meaningless hour count, once the span passes 24 h and more than two files are loaded
+- **Custom map style URL** alongside the three OpenFreeMap styles
+
+## Poster preview
+
+The preview is no longer a modal. It fills the map area with the panel still reachable, so you can edit the title, switch theme or toggle the time column and watch the poster update without closing anything.
+
+**Progress is reported by stage** — *Preparing the map → Loading map tiles → Composing* — with an indeterminate bar. There is no percentage, because tile loading gives no honest way to compute one.
+
+**The captured map is cached.** Text, theme, stat toggles and map intensity recompose from the cached bitmap in milliseconds, and refresh automatically as you type. Only changes that actually alter the capture — framing, shape, size, map style, or the files themselves — trigger a slower recapture.
+
+**Capture happens off-screen.** The map is moved out of view rather than taking over the screen, since the progress indicator now tells you something is happening.
+
+### Framing and zoom
+
+**Framing slider** (0–75%) sets the space left around the route. At 50% the route fills half the frame; at 75%, a quarter.
+
+This is applied as a zoom offset rather than `fitBounds` padding. Padding is applied per side, so 26% already consumed 52% of the frame and 50% left nothing at all — there was no way to go further. Zooming out has no such ceiling, and each halving of the route is exactly one zoom level.
+
+**Use the map's current view** lets you frame by hand. A dashed rectangle on the live map shows exactly what the poster will capture — it always matches the poster's aspect ratio, so what you frame is what you get, even though the map and the poster are different shapes.
+
+## Fixed in this build
+
+**Poster text no longer collides with the divider rule.** The vertical layout used fixed constants for the title and subtitle heights, which stopped matching as soon as the shrink-to-fit changed the font size — so a long subtitle landed on top of the stats rule. Every element's position is now measured and computed once in `posterGeometry()`, and both the PNG and SVG renderers read the same numbers, so they cannot drift apart.
+
+**New: "Include time" toggle** on the poster. Turn it off and the row shows only distance and elevation gain, automatically centred.
+
+
+**Totals no longer include the gaps between files.** Distance, elevation gain and time were measured across all files concatenated into one array, so the straight-line jump from the end of one stage to the start of the next was counted as travel. With eight Portuguese coastal stages that inflated 398 km into 824 km. Every total is now measured per file and summed, and the running counters in the animation no longer jump at a file boundary. Reordering files can no longer change the total.
+
+Note that **time is now the sum of each file's recorded span**, not the elapsed time from the first point to the last. Eight day-stages walked over two weeks report the hours actually walked, not two weeks.
+
+
+**The route now renders on the overlay canvas, not as MapLibre layers.** Keeping GL sources and layers alive across style switches kept failing in real use — the route would silently stop drawing on the map. Since `map.project()` is reliable, the route is now drawn on the 2D canvas that already sits above the map, using the same projection the poster export uses. One renderer feeds the screen, the video export and the poster, so they cannot disagree, and nothing depends on the basemap's layer state. Long tracks are decimated for drawing only (never for measurement or export), so a 60,000-point track animates without stalling.
+
+
+**The poster no longer depends on the basemap having drawn the route.** It now captures the route's exact screen coordinates with `map.project()` at capture time and draws the line itself on top of the map bitmap. If the map's own route layer fails to render for any reason, the poster is unaffected. As a side benefit the line weight is now consistent regardless of zoom, and in SVG posters the route stays true vector even though the basemap is an embedded bitmap.
+
+**Long titles no longer overflow.** Poster titles shrink to fit, then wrap onto a second line, down to a floor of half the base size.
+
+**HUD canvas sizing.** `paintLiveHud()` checked the canvas size only on first paint, so if the map settled at a different size afterwards the overlay rendered at the wrong resolution for the rest of the session. It is now checked every paint, and only reassigned when it actually changed (assigning `canvas.width` clears the canvas).
+
+
+The route disappearing when you switched map style. `setStyle()` tears down every custom source and layer, and the old code listened only for `style.load` — which can fire before the new style is fully installed, so the re-added layers were discarded and the route vanished. Both `style.load` and `styledata` now funnel into one idempotent restore that checks `isStyleLoaded()` first.
 
 ## Deploy to GitHub Pages
 
